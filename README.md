@@ -7,10 +7,10 @@ account numbers, sheet IDs or email addresses.
 | Script | Used by | Version | Copy check |
 |---|---|---|---|
 | scripts/ipp_shortlist.py | IPP Shortlist | v1.12 | b6e7b0338bfe |
-| scripts/inplay_sync.py | IN PLAY TODAY sync | v1.2 | 67228d167c5f |
+| scripts/inplay_sync.py | IPP Shortlist, IN PLAY TODAY sync | v1.2 | 67228d167c5f |
 | scripts/score_movers.py | Trading Desk (pre / post) | v1.7 | 300341ab6341 |
-| scripts/ipp_scorecard.py | Trading Desk (post / Sunday) | v1.3 | d27e29ea3639 |
-| scripts/market_regime.py | Market Watch | v1.0 | 1a93f8e4b703 |
+| scripts/ipp_scorecard.py | Trading Desk (post / Sunday) | v1.4 | d36616af7763 |
+| scripts/market_regime.py | Trading Desk (post: market trend) | v1.0 | 1a93f8e4b703 |
 | scripts/top50_rows.py | TOP 50 Daily Watch | v1.0 | 2990e37d4cf9 |
 | scripts/top50_scan.py | TOP 50 Daily Watch | v1.1 | a676eeb8d35a |
 

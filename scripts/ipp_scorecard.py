@@ -1,4 +1,5 @@
-# ipp_scorecard.py  v1.3 - scores logged picks: WIN = +1 ATR(15m) before -1 ATR from the logged close, by 15:45.
+# ipp_scorecard.py  v1.4 - scores logged picks: WIN = +1 ATR(15m) before -1 ATR from the logged close, by 15:45.
+# v1.4: the shortlist runs at 10:03, 11:03 and 12:03 only (19 Dec 2026), so the run check expects those three.
 # v1.3: (1) back-fill - with "today" and "already" (the Scores tab) it also scores picks from the last 10 days that
 #       were never scored, and never scores a pick twice; "need_bars" says which bars to fetch. (2) run check - with
 #       "runs" (the Runs tab) it says which of today's hourly shortlist runs are on record and which are not.
@@ -15,7 +16,7 @@ EARLY_CLOSE_DAYS = ('2026-11-27', '2026-12-24', '2027-11-26', '2028-07-03', '202
 MIN_DECIDED = 40
 STATES = ['READY', 'NEAR', 'EXPIRED', 'WAIT', 'NO TREND', 'DEVELOPING']
 BACKFILL_DAYS = 10                     # an unscored pick up to this many calendar days old is still scored
-RUN_HOURS, EARLY_RUN_HOURS = (10, 11, 12, 13, 14, 15), (10, 11, 12)   # the hourly shortlist runs at :03
+RUN_HOURS, EARLY_RUN_HOURS = (10, 11, 12), (10, 11, 12)   # the shortlist runs at :03 (from 21 Dec 2026)
 RUNS_TAB_FROM = ('2026-12-16', 14)     # the Runs tab began with the 14:03 run that day
 
 def frame(reply):
