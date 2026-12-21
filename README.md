@@ -13,6 +13,7 @@ account numbers, sheet IDs or email addresses.
 | scripts/market_regime.py | Trading Desk (post: market trend) | v1.0 | 1a93f8e4b703 |
 | scripts/top50_rows.py | TOP 50 Daily Watch | v1.0 | 2990e37d4cf9 |
 | scripts/top50_scan.py | TOP 50 Daily Watch | v1.1 | a676eeb8d35a |
+| scripts/smallcap_sim.py | Small-Cap Momentum Paper Test | v1.0 | 90424995abe7 |
 
 Copy check = first 12 characters of sha256 of the file with leading and trailing whitespace stripped.
 
