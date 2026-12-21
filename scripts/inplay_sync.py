@@ -1,4 +1,7 @@
-# inplay_sync.py v1.2 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# inplay_sync.py v1.3 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# v1.3: the pre-market email's date check accepts "21 December 2026", "December 21, 2026", "Dec 21, 2026",
+#       "Monday, December 21" style dates and 2026-12-21 (it only knew the first, so on 21 Dec 2026 the list
+#       started the day empty).
 # v1.2: (1) PRE phase (the 9:17 run): the list is the MOVING UP stocks of today's pre-market email, so the alert is
 #       live from the open; (2) a DEVELOPING stock with the trend and at 90% or more of its bar goes on the list.
 # v1.1: reads the Runs tab too, so a run that listed nothing empties the list at once and a missed run is reported;
@@ -66,6 +69,18 @@ def email_text(raw):
     return max(found, key=len) if found else raw
 
 
+def dated(text, d):
+    """True if the text carries date d in any usual English form (day-month or month-day, full or short month
+    name, with or without the weekday, comma or year), or as YYYY-MM-DD."""
+    if d.isoformat() in text:
+        return True
+    months = f'(?:{d:%B}|{d:%b})\\.?'
+    day = rf'0?{d.day}(?:st|nd|rd|th)?'
+    year = rf'(?:,?\s+{d.year})?'
+    pats = [rf'\b{day}\s+{months}{year}\b', rf'\b{months}\s+{day}\b{year}']
+    return any(re.search(p, text, re.IGNORECASE) for p in pats)
+
+
 def premarket(path, today):
     """Tickers of the MOVING UP cards in today's pre-market email, in its order. Returns (tickers, problem)."""
     if not path:
@@ -75,8 +90,8 @@ def premarket(path, today):
     except OSError as e:
         return [], f'the pre-market email could not be read ({e})'
     d = date.fromisoformat(today)
-    if f'{d.day} {d:%B} {d.year}' not in text:
-        return [], f'the pre-market email is not dated {d.day} {d:%B} {d.year}'
+    if not dated(text, d):
+        return [], f'the pre-market email is not dated {d:%B} {d.day}, {d.year}'
     out, inside, found = [], False, False
     for line in text.splitlines():
         if re.match(r'^\W*MOVING UP\W*$', line):
