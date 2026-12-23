@@ -1,4 +1,5 @@
-# inplay_sync.py v1.3 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# inplay_sync.py v1.4 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# v1.4: a DEVELOPING stock with the trend goes on the list at 75% of its bar (was 90%), approved by Vasim 23 Dec 2026.
 # v1.3: the pre-market email's date check accepts "21 December 2026", "December 21, 2026", "Dec 21, 2026",
 #       "Monday, December 21" style dates and 2026-12-21 (it only knew the first, so on 21 Dec 2026 the list
 #       started the day empty).
@@ -16,7 +17,7 @@ import sys
 from datetime import date
 
 IN_PLAY = {'READY', 'NEAR', 'WAIT', 'EXPIRED'}   # in play with the trend; NO TREND stays off
-NEAR_MISS = 0.90                                 # DEVELOPING goes on at this share of its bar (gain / need)
+NEAR_MISS = 0.75                                 # DEVELOPING goes on at this share of its bar (gain / need)
 FRESH_MIN = 75                                   # only the latest shortlist run, and only if it is this recent
 MAX_PRE = 10
 PRE_END = re.compile(r'^\W*(MOVING DOWN|EARNINGS|COMPANY NEWS|MOVING WITH NO CLEAR NEWS|FILTERED OUT|DATA HEALTH)\b')
