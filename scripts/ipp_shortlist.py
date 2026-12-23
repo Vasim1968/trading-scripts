@@ -1,4 +1,11 @@
-# ipp_shortlist.py  v1.12 - Colab SCANNER v1.30 rules on IBKR bars. v1.12: a financial skips the free-cash-flow test (scanner v1.30).
+# ipp_shortlist.py  v1.13 - Colab SCANNER v1.30 rules on IBKR bars.
+# v1.13 (23 Dec 2026): (1) VOLUME FIX. IBKR reports only about 25-65% of TODAY's volume in its bars and corrects it
+#        overnight, so today's volume read far too low against past days and hid stocks that were in play. Today's
+#        volume is now set from TradingView's "relative volume at time" ("tv" in stage1.json and input.json). A stock
+#        without that figure is still checked on IBKR's volume and named in "health".
+#        (2) A profitable company that misses only the return-on-equity, free-cash-flow or debt test stays on the
+#        list with a QUALITY caution. Losing money, under $2B or no figures is still out.
+# v1.12: a financial skips the free-cash-flow test (scanner v1.30).
 # v1.11: the part-session at the start of IBKR's bars is left out.
 # Usage:  python3 ipp_shortlist.py stage1 stage1.json picks.json  |  stage2 input.json results.json
 import json
@@ -58,17 +65,18 @@ def num(x):
   return -v if neg else v
 
 def quality_check(q):
+  # returns (reasons to leave it out, reasons for a caution, one-line summary)
   if not q:
-    return ['quality not verified: no figures supplied'], 'not verified'
+    return ['quality not verified: no figures supplied'], [], 'not verified'
   try:
     cap, pm, om = num(q.get('mktcap_b')), num(q.get('profit_margin_pct')), num(q.get('operating_margin_pct'))
     fcf, roe = num(q.get('fcf_ttm_b')), num(q.get('roe_pct'))
     de, cov = num(q.get('debt_ebitda')), num(q.get('interest_coverage'))
     bvps = num(q.get('book_value_per_share'))
   except ValueError as e:
-    return [f'quality not verified: {e}'], 'not verified'
+    return [f'quality not verified: {e}'], [], 'not verified'
   neg_eq = bvps is not None and bvps < 0
-  f = []
+  f, soft = [], []
   if cap is None or cap < Q_MIN_MKTCAP_B:
     f.append('market value unknown' if cap is None else f'market value ${cap:.1f}B, under ${Q_MIN_MKTCAP_B:.0f}B')
   if pm is None or pm <= 0:
@@ -76,23 +84,23 @@ def quality_check(q):
   if om is None or om <= 0:
     f.append('operating margin unknown' if om is None else f'operating loss (operating margin {om:.1f}%)')
   if not q.get('is_financial') and (fcf is None or fcf <= 0):
-    f.append('free cash flow unknown' if fcf is None else 'free cash flow negative')
+    (f if fcf is None else soft).append('free cash flow unknown' if fcf is None else 'free cash flow negative')
   if roe is None:
     if not neg_eq:
       f.append('return on equity unknown')
   elif roe < Q_MIN_ROE_PCT and not neg_eq:
-    f.append(f'return on equity {roe:.1f}%, under {Q_MIN_ROE_PCT:.0f}%')
+    soft.append(f'return on equity {roe:.1f}%, under {Q_MIN_ROE_PCT:.0f}%')
   if not q.get('is_financial'):
     debt_ok = (cov is None and de is None) or (cov is not None and cov >= Q_MIN_INT_COVERAGE) or \
               (de is not None and 0 <= de <= Q_MAX_DEBT_EBITDA)
     if not debt_ok:
-      f.append(f'debt load (debt/EBITDA {q.get("debt_ebitda")}, interest coverage {q.get("interest_coverage")})')
+      soft.append(f'debt load (debt/EBITDA {q.get("debt_ebitda")}, interest coverage {q.get("interest_coverage")})')
   txt = ' · '.join([f'${cap:,.1f}B' if cap is not None else '$?', f'net {pm:.0f}%' if pm is not None else 'net ?',
                     f'ROE {roe:.0f}%' if roe is not None else ('ROE n/a (negative equity)' if neg_eq else 'ROE ?'),
                     'FCF not tested' if q.get('is_financial') else
                     'FCF +' if (fcf or 0) > 0 else ('FCF -' if fcf is not None else 'FCF ?'),
                     'financial' if q.get('is_financial') else f'debt/EBITDA {q.get("debt_ebitda") or "n/a"}'])
-  return f, txt
+  return f, soft, txt
 
 def frame(reply):
   if not reply or 'time' not in reply or not reply['time']:
@@ -130,6 +138,21 @@ def session_vwap(b):
   vv = pd.Series(b['v'].values, index=b.index).groupby(day).cumsum().values
   with np.errstate(divide='ignore', invalid='ignore'):
     return np.where(vv > 0, pv / vv, np.nan)
+
+def tv_num(tv, sym, key):
+  v = ((tv or {}).get(sym) or {}).get(key)
+  return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v > 0 else None
+
+def fix_today_volume(b, rvol):
+  # v1.13: scales today's bars so that the volume ratio at the last closed bar equals TradingView's.
+  day = b.index.normalize()
+  now_rv = day_rvol(b, MP['rvol_len'])[-1]
+  if not (now_rv == now_rv and now_rv > 0):
+    return b, None
+  k = rvol / now_rv
+  b = b.copy()
+  b.loc[day == day[-1], 'v'] *= k
+  return b, k
 
 def _slot_hist_ratio(values, slot, look=10, min_n=3):
   out = np.full(len(values), np.nan)
@@ -321,7 +344,7 @@ def score_row(r):
                   'CLOSED': 40}.get(r.get('state'), 0))
   return round(sum(s[k] * WEIGHTS[k] for k in WEIGHTS) / sum(WEIGHTS.values()), 1)
 
-def pre_check(daily, now):
+def pre_check(daily, now, tv_volume=None):
   today = now.date()
   done = daily[daily.index.date < today]
   if len(done) < 21:
@@ -335,7 +358,7 @@ def pre_check(daily, now):
     return dict(ok=True, passed=False, why='no daily bar today yet (halted, or IBKR has not printed it)')
   px = float(tb['c'].iloc[-1])
   move = (px / prev_close - 1) * 100
-  today_usd = float(((tb['h'] + tb['l'] + tb['c']) / 3 * tb['v']).sum())
+  today_usd = float(((tb['h'] + tb['l'] + tb['c']) / 3 * (tb['v'] if tv_volume is None else tv_volume)).sum())
   share = abs(move) / need
   if px < GATES['min_price']:
     why = f"price ${px:.2f} under ${GATES['min_price']:.0f}"
@@ -362,7 +385,7 @@ def stage1(src, dst):
   passed, out, failed = [], [], []
   for s, x in data['stocks'].items():
     try:
-      r = pre_check(frame(x.get('daily')), now)
+      r = pre_check(frame(x.get('daily')), now, tv_num(data.get('tv'), s, 'volume'))
     except Exception as e:
       r = dict(ok=False, passed=False, why=f'{type(e).__name__}: {e}')
     r.update(symbol=s, name=x.get('name', ''), contract_id=x.get('contract_id'))
@@ -379,13 +402,16 @@ def stage1(src, dst):
   json.dump(res, open(dst, 'w'), indent=1, ensure_ascii=False)
   print(json.dumps(res['counts']), '| screener matched', sc, '| picks', ' '.join(r['symbol'] for r in picks))
 
-def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None):
+def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv_rvol=None):
   ib = closed_rth(whole_sessions(m15), now)
   if len(ib) < 5:
     return dict(ok=False, why=f'no usable {TF_MIN}m bars')
   day_i = ib.index[-1].date()
   if day_i != now.date():
     return dict(ok=False, why=f'no {TF_MIN}m bar today: its last bar is {day_i:%a %d %b} (halted, or its data is late)')
+  vol_k = None
+  if tv_rvol is not None:
+    ib, vol_k = fix_today_volume(ib, tv_rvol)
   prior = daily[daily.index.date < day_i]
   if len(prior) < 21:
     return dict(ok=False, why='not enough completed daily history')
@@ -472,7 +498,9 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None):
     fail.append(f"round trip {cost_pct:.0f}% of the {cost_basis} (limit {GATES['max_cost_pct']:.0f}%)")
   if pl and pl['shares'] < 2:
     fail.append('too few shares for the plan')
-  qfail, qtxt = ([], 'not checked') if fail or quality is None else quality_check(quality.get(sym))
+  qfail, qsoft, qtxt = ([], [], 'not checked') if fail or quality is None else quality_check(quality.get(sym))
+  if qsoft and not qfail:
+    caut.insert(0, 'QUALITY: ' + '; '.join(qsoft))
   if qfail:
     fail.append('; '.join(qfail) if qfail[0].startswith('quality not verified') else 'quality: ' + '; '.join(qfail))
   row = dict(state=state, day_rvol=rv, gain=g, gain_need=need, cost_pct=cost_pct)
@@ -536,7 +564,7 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None):
               quality=qtxt, business=((quality or {}).get(sym) or {}).get('description', ''),
               pullbacks_today=st['pulls'], cost_pct=round(cost_pct, 1) if cost_pct == cost_pct else None,
               spread_src=spread_src, extreme_bar_pct=round(extreme, 1), plan=pl if state == 'READY' else None,
-              context=ctx, quality_out=bool(qfail), caution=caut)
+              context=ctx, quality_out=bool(qfail), caution=caut, vol_fix=round(vol_k, 2) if vol_k else None)
 
 def stage2(src, dst):
   data = json.load(open(src))
@@ -566,7 +594,8 @@ def stage2(src, dst):
       x = bars.get(s)
       if not x:
         raise ValueError('no bars supplied for this pick')
-      r = check(s, frame(x.get('daily')), frame(x.get('m15')), now, sessions, spy_move, x.get('quote'), quality)
+      r = check(s, frame(x.get('daily')), frame(x.get('m15')), now, sessions, spy_move, x.get('quote'), quality,
+                tv_num(data.get('tv'), s, 'rvol'))
     except Exception as e:
       r = dict(ok=False, why=f'{type(e).__name__}: {e}')
     r['symbol'], r['name'], r['contract_id'] = s, p.get('name', ''), p.get('contract_id')
@@ -577,6 +606,10 @@ def stage2(src, dst):
     if not r['ok']:
       health.append(f'{s}: check failed - {r["why"]}')
     rows.append(r)
+  unfixed = [r['symbol'] for r in rows if r['ok'] and not r.get('vol_fix')]
+  if unfixed:
+    health.append('VOLUME NOT CORRECTED (no TradingView figure; IBKR shows only part of today\'s volume, so these can be '
+                  'missed): ' + ', '.join(unfixed))
   live = [r for r in rows if r['ok'] and r['listed']]
   live.sort(key=lambda r: (LISTED_ORDER.get(r['state'], 2), -r['score']))
   out_rows = [r for r in rows if r['ok'] and not r['listed']]
