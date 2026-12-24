@@ -1,4 +1,7 @@
-# ipp_shortlist.py  v1.15 - Colab SCANNER v1.32 rules on IBKR bars.
+# ipp_shortlist.py  v1.16 - Colab SCANNER v1.33 rules on IBKR bars.
+# v1.16 (24 Dec 2026), asked for by the owner: NO ACCOUNT SIZE ANYWHERE. The script finds the setup and gives the direction,
+#        entry, stop, target and the risk per share. No share count, no $ risk, and no stock is left out for "too few
+#        shares". "account_usd" and "risk_pct" in input.json are ignored. No price, trend, pullback or stop rule changed.
 # v1.15 (23 Dec 2026): under 1.5x volume a stock in play carries the caution "light volume", as the chart does.
 # v1.14 (23 Dec 2026): (1) SHARES FIT THE REAL ACCOUNT. The plan used a fixed account and a fixed $ risk. It now uses
 #        "account_usd" and "risk_pct" from input.json (read live by the task). Missing: a $10,000 example, said in "health".
@@ -14,7 +17,6 @@
 # v1.11: the part-session at the start of IBKR's bars is left out.
 # Usage:  python3 ipp_shortlist.py stage1 stage1.json picks.json  |  stage2 input.json results.json
 import json
-import math
 import sys
 
 import numpy as np
@@ -31,8 +33,7 @@ WEIGHTS = dict(play=40, strength=25, cost=15, ready=20)
 CATALYST_WEIGHT = 15
 FILTERS = dict(day_trend=False, day_ma=50, max_stop_atr=0, max_runs=0)
 CAUTION = dict(stop_atr=1.5, runs=2, light_vol=1.5)
-TF_MIN, MAX_ADV_PCT = 15, 0.5
-SIZE = dict(account=10000.0, risk=100.0, real=False)          # v1.14: set from input.json in stage2
+TF_MIN = 15
 COMMISSION_PS, TYPICAL_RISK_ATR = 0.005, 0.6
 EARLY_CLOSE_DAYS = ('2024-07-03', '2024-11-29', '2024-12-24', '2025-07-03', '2025-11-28', '2025-12-24', '2026-11-27',
                     '2026-12-24', '2027-11-26', '2028-07-03', '2028-11-24')
@@ -322,7 +323,7 @@ def ipp_state(b, prev_close, adv_dollar, datr_pct, close_min=960, day_ok=(True, 
               line=max(ema[j], vw[j]) if side > 0 else min(ema[j], vw[j]),
               line_name=('EMA 9' if ema[j] >= vw[j] else 'VWAP') if side > 0 else ('EMA 9' if ema[j] <= vw[j] else 'VWAP'))
 
-def plan_for(st, spread, adv_shares, adv_dollar=None):
+def plan_for(st, spread, adv_dollar=None):
   if st is None or st['state'] != 'READY' or not st.get('sig'):
     return None
   sg, sd = st['sig'], st['sig']['side']
@@ -331,10 +332,9 @@ def plan_for(st, spread, adv_shares, adv_dollar=None):
   if not (risk_ps > 0):
     return None
   cost_ps = (spread if spread == spread and spread > 0 else assumed_spread(trig, adv_dollar)) + 2 * COMMISSION_PS
-  qty = max(math.floor(min(SIZE['risk'] / risk_ps, SIZE['account'] / trig, (adv_shares or 1e12) * MAX_ADV_PCT / 100.0)), 0)
   lapse = st['last_t'] + pd.Timedelta(minutes=2 * TF_MIN)
   return dict(trigger=trig, limit=sg['limit'], stop=stop, t1=round(trig + sd * MP['target_r'] * risk_ps, 2),
-              shares=qty, risk_usd=round(qty * risk_ps), cost_pct=cost_ps / risk_ps * 100.0,
+              risk_per_share=round(risk_ps, 2), cost_pct=cost_ps / risk_ps * 100.0,
               lapses=lapse.strftime('%H:%M'))
 
 def _band(x, lo, hi):
@@ -422,7 +422,7 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   if len(prior) < 21:
     return dict(ok=False, why='not enough completed daily history')
   c, h, l, v = (prior[k].values.astype(float) for k in 'chlv')
-  adv_dollar, adv_shares = float(np.mean(c[-20:] * v[-20:])), float(np.mean(v[-20:]))
+  adv_dollar = float(np.mean(c[-20:] * v[-20:]))
   datr_pct = float(_atr(h, l, c, 14)[-1] / c[-1] * 100)
   prev_close = float(c[-1])
   fail = []
@@ -456,7 +456,7 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   sig = st['sig']
   if state == 'READY' and now >= st['last_t'] + pd.Timedelta(minutes=2 * TF_MIN):
     state = 'EXPIRED'
-  pl = plan_for(dict(st, state=state), spread, adv_shares, adv_dollar)
+  pl = plan_for(dict(st, state=state), spread, adv_dollar)
   cost_pct = pl['cost_pct'] if pl else ((spread + 2 * COMMISSION_PS) / (TYPICAL_RISK_ATR * st['atr']) * 100
                                         if st['atr'] > 0 else float('nan'))
   cost_basis = 'plan' if pl else 'typical stop'
@@ -504,8 +504,6 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
     fail.append(f'daily ATR {datr_pct:.1f}% outside {GATES["min_atr_pct"]}-{GATES["max_atr_pct"]}%')
   if not (cost_pct == cost_pct and cost_pct <= GATES['max_cost_pct']):
     fail.append(f"round trip {cost_pct:.0f}% of the {cost_basis} (limit {GATES['max_cost_pct']:.0f}%)")
-  if pl and pl['shares'] < 2:
-    fail.append('too few shares for the plan')
   qfail, qsoft, qtxt = ([], [], 'not checked') if fail or quality is None else quality_check(quality.get(sym))
   if qsoft and not qfail:
     caut.insert(0, 'QUALITY: ' + '; '.join(qsoft))
@@ -518,8 +516,8 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   lv = f"{st['line']:.2f} ({st['line_name']})"
   if state == 'READY':
     why = (f"pullback on the last closed bar: the strategy's {'buy' if sd > 0 else 'sell'} stop {pl['trigger']:.2f} "
-           f"(limit {pl['limit']:.2f}), stop {pl['stop']:.2f}, half at {pl['t1']:.2f} (2R), {pl['shares']} sh, about "
-           f"${pl['risk_usd']} risk · good for the next bar only: it lapses at {pl['lapses']}; the chart's alert is "
+           f"(limit {pl['limit']:.2f}), stop {pl['stop']:.2f}, half at {pl['t1']:.2f} (2R), risk "
+           f"${pl['risk_per_share']:.2f} a share · good for the next bar only: it lapses at {pl['lapses']}; the chart's alert is "
            f"the trigger") if pl else 'pullback on the last closed bar'
   elif state == 'EXPIRED':
     why = (f"{'pullback' if sd > 0 else 'bounce'} at the {st['last_t']:%H:%M} bar: its {'buy' if sd > 0 else 'sell'} "
@@ -574,22 +572,11 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
               spread_src=spread_src, extreme_bar_pct=round(extreme, 1), plan=pl if state == 'READY' else None,
               context=ctx, quality_out=bool(qfail), caution=caut, vol_fix=round(vol_k, 2) if vol_k else None)
 
-def set_size(data):
-  acct, pct = num(data.get('account_usd')), num(data.get('risk_pct'))
-  if acct is None or acct <= 0:
-    return 'ACCOUNT SIZE NOT READ: shares are shown for a $10,000 example account at 1% risk'
-  pct = 1.0 if pct is None or not 0 < pct <= 5 else pct
-  SIZE.update(account=acct, risk=acct * pct / 100.0, real=True)
-  return ''
-
 def stage2(src, dst):
   data = json.load(open(src))
   now = pd.Timestamp(data['now_et'], tz=ET)
   pk = json.load(open(data['picks_file']))
   health = []
-  size_msg = set_size(data)
-  if size_msg:
-    health.append(size_msg)
   spy_move, sessions = float('nan'), []
   try:
     spy_d, spy_m = frame(data['spy']['daily']), closed_rth(frame(data['spy']['m15']), now)

@@ -1,4 +1,6 @@
-# smallcap_sim.py  v1.0  (20 Dec 2026)
+# smallcap_sim.py  v1.1  (24 Dec 2026)
+# v1.1, asked for by the owner: no trade size and no dollars. Results are in R only. Entries, stops, targets, costs in R and
+# the verdict rule are the same as v1.0, so earlier R results stay comparable.
 # Research Lab idea 9: small-cap momentum, Ross Cameron style, two fixed setups.
 # What it does: reads one IBKR get_price_history file (1-minute bars, outside_rth true,
 # period TWO_DAYS) for one stock and one date, and simulates two paper trades by fixed rules:
@@ -6,16 +8,15 @@
 #   B  first new-high candle after the first pullback that holds VWAP (9:31-10:29 entry)
 # Both: stop clamped to 1%-10% of entry, target 2R, flat at 11:00, worst case when stop and
 # target sit in the same bar, cost 1% of entry per round trip (small-cap spread and slippage).
-# Size: $250 risk per trade, capped at $25,000 of stock.
 # Usage: python3 smallcap_sim.py BARS.json YYYY-MM-DD   -> prints one JSON line.
 #        python3 smallcap_sim.py --weekly TRADES.json  -> verdict rows per setup and cut.
 # Fails loudly: missing bars or a bad file print an "error" field, never a silent blank.
-import json, sys, math
+import json, sys
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
-RISK_USD, MAX_POS, COST = 250.0, 25000.0, 0.01
+COST = 0.01
 MIN_RISK, MAX_RISK = 0.01, 0.10
 
 
@@ -59,12 +60,10 @@ def result(rth, k, trig, stop_raw, setup):
     reason, px, t_exit = manage(rth, k, entry, stop)
     r_gross = (px - entry) / risk
     r_net = r_gross - COST * entry / risk
-    shares = math.floor(min(RISK_USD / risk, MAX_POS / entry))
-    usd = shares * (px - entry) - shares * entry * COST
     return {"setup": setup, "entry_time": str(b["t"])[:5], "entry": round(entry, 4),
             "stop": round(stop, 4), "target": round(entry + 2 * risk, 4), "exit_reason": reason,
             "exit": round(px, 4), "exit_time": t_exit, "r_gross": round(r_gross, 3),
-            "r_net": round(r_net, 3), "shares": shares, "usd_net": round(usd, 2)}
+            "r_net": round(r_net, 3)}
 
 
 def setup_a(rth, pmh):
@@ -121,7 +120,6 @@ def weekly(path):
                 continue
             g = float(get(r, "gap_pct") or 0)
             trades.append(dict(day=get(r, "date"), setup=s, r=float(rn),
-                               usd=float(get(r, s + "_usd_net") or 0),
                                float20=get(r, "float_under_20m") == "Y",
                                news=get(r, "has_news") == "Y", big=g > 30))
     cuts = [("all", lambda t: True), ("float under 20M", lambda t: t["float20"]),
@@ -161,7 +159,7 @@ def weekly(path):
                         "win_pct": round(100 * sum(t["r"] > 0 for t in ts) / n, 1),
                         "avg_R_net": round(avg, 3),
                         "t_day_clustered": None if tstat != tstat else round(tstat, 2),
-                        "total_usd_net": round(sum(t["usd"] for t in ts), 2), "verdict": v})
+                        "total_R_net": round(sum(t["r"] for t in ts), 2), "verdict": v})
     print(json.dumps({"qualifying_trades": len(trades), "rows": out}))
 
 
