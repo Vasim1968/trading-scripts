@@ -1,4 +1,6 @@
-# inplay_sync.py v1.4 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# inplay_sync.py v1.5 - works out today's IN PLAY TODAY watchlist. Fetches nothing.
+# v1.5: the PRE phase loads the MOVING DOWN stocks as well as the MOVING UP ones (up to 10 a side), so SELL alerts are
+#       live from the open like BUY alerts; asked for by Vasim 23 Dec 2026. The DAY phase is unchanged.
 # v1.4: a DEVELOPING stock with the trend goes on the list at 75% of its bar (was 90%), approved by Vasim 23 Dec 2026.
 # v1.3: the pre-market email's date check accepts "21 December 2026", "December 21, 2026", "Dec 21, 2026",
 #       "Monday, December 21" style dates and 2026-12-21 (it only knew the first, so on 21 Dec 2026 the list
@@ -19,8 +21,8 @@ from datetime import date
 IN_PLAY = {'READY', 'NEAR', 'WAIT', 'EXPIRED'}   # in play with the trend; NO TREND stays off
 NEAR_MISS = 0.75                                 # DEVELOPING goes on at this share of its bar (gain / need)
 FRESH_MIN = 75                                   # only the latest shortlist run, and only if it is this recent
-MAX_PRE = 10
-PRE_END = re.compile(r'^\W*(MOVING DOWN|EARNINGS|COMPANY NEWS|MOVING WITH NO CLEAR NEWS|FILTERED OUT|DATA HEALTH)\b')
+MAX_PRE = 10                                     # a side
+PRE_END = re.compile(r'^\W*(EARNINGS|COMPANY NEWS|MOVING WITH NO CLEAR NEWS|FILTERED OUT|DATA HEALTH)\b')
 PRE_SYM = re.compile(r'tradingview\.com/chart/\?symbol(?:%3D|=)([A-Z]{1,5}(?:[.][A-Z])?)\b')
 
 
@@ -83,7 +85,7 @@ def dated(text, d):
 
 
 def premarket(path, today):
-    """Tickers of the MOVING UP cards in today's pre-market email, in its order. Returns (tickers, problem)."""
+    """Tickers of the MOVING UP and MOVING DOWN cards in today's pre-market email. Returns (tickers, problem)."""
     if not path:
         return [], 'no pre-market email dated today was found'
     try:
@@ -93,20 +95,21 @@ def premarket(path, today):
     d = date.fromisoformat(today)
     if not dated(text, d):
         return [], f'the pre-market email is not dated {d:%B} {d.day}, {d.year}'
-    out, inside, found = [], False, False
+    sides, side = {}, None
     for line in text.splitlines():
-        if re.match(r'^\W*MOVING UP\W*$', line):
-            inside, found = True, True
+        head = re.match(r'^\W*MOVING (UP|DOWN)\W*$', line)
+        if head:
+            side = sides.setdefault(head.group(1), [])
             continue
-        if inside and PRE_END.match(line):
+        if side is not None and PRE_END.match(line):
             break
-        if inside and line.lstrip().startswith('|'):
+        if side is not None and line.lstrip().startswith('|'):
             for s in PRE_SYM.findall(line.split('|')[1]):
-                if norm(s) not in out:
-                    out.append(norm(s))
-    if not found:
-        return [], 'the pre-market email has no MOVING UP section'
-    return out[:MAX_PRE], ''
+                if norm(s) not in side:
+                    side.append(norm(s))
+    missing = [k for k in ('UP', 'DOWN') if k not in sides]
+    out = list(dict.fromkeys(sides.get('UP', [])[:MAX_PRE] + sides.get('DOWN', [])[:MAX_PRE]))
+    return out, (f"the pre-market email has no MOVING {' or MOVING '.join(missing)} section" if missing else '')
 
 
 def main(src, dst):
@@ -130,7 +133,8 @@ def main(src, dst):
         target, pre_problem = premarket(d.get('pre_file'), today)
         target = sorted(target)
         if pre_problem:
-            problems['PREMARKET'] = pre_problem + ': IN PLAY TODAY starts the day empty'
+            problems['PREMARKET'] = pre_problem + (': only the other side was loaded' if target else
+                                                   ': IN PLAY TODAY starts the day empty')
     else:
         target = sorted(keep) if fresh else []
     cur = {norm(c): c for c in current}
