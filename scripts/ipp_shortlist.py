@@ -1,8 +1,8 @@
 # ipp_shortlist.py  v1.14 - Colab SCANNER v1.30 rules on IBKR bars, with the v1.14 changes below.
 # v1.14 (23 Dec 2026): (1) SHARES FIT THE REAL ACCOUNT. The plan used a fixed account and a fixed $ risk. It now uses
 #        "account_usd" and "risk_pct" from input.json (read live by the task). Missing: a $10,000 example, said in "health".
-#        (2) VOLUME BAR 1.5x -> 1.2x. Replay on 15m bars, Jul 2024 - Dec 2026: 397 orders, +0.135R each, against 321 at
-#        +0.083R with 1.5x. On the older bars alone the two were level (+0.127R and +0.140R): promising, not proven.
+#        (2) VOLUME BAR 1.5x -> 1.2x. Replay on 15m bars, Oct 2024 - Dec 2026: 365 orders, +0.136R each, against 296 at
+#        +0.059R with 1.5x. On the older bars alone the two were level (+0.125R and +0.119R): promising, not proven.
 # v1.13 (23 Dec 2026): (1) VOLUME FIX. IBKR reports only about 25-65% of TODAY's volume in its bars and corrects it
 #        overnight, so today's volume read far too low against past days and hid stocks that were in play. Today's
 #        volume is now set from TradingView's "relative volume at time" ("tv" in stage1.json and input.json). A stock
