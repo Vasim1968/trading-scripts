@@ -1,16 +1,21 @@
-# ipp_paper.py  v1.0  (24 Dec 2026)
+# ipp_paper.py  v1.1  (24 Dec 2026)
+# v1.1, checked line by line against the strategy's own code, before any trade was recorded. Four fixes:
+#   1 the 2R target is measured from the order's trigger, as on the chart (it was measured from the fill);
+#   2 after half is sold the stop moves to the entry from the NEXT 15-minute bar, as on the chart (it moved at once);
+#   3 a signal at the very moment a trade is still open no longer counts as a new order;
+#   4 slippage is at least 3 cents a side, as in the strategy report (only the assumed spread was taken before).
 # AUTO PAPER for IN PLAY PULLBACK: buys and sells on paper every order the strategy would have set, with no hand on it.
 # Fetches nothing and places nothing. Results in R (profit divided by risk), never a trade size or an account.
 # The signals come from ipp_shortlist.py's own ipp_state(), called bar by bar on closed 15-minute bars only, so the paper
 # trader cannot see a bar before it closes. Rules traded (the chart's, strategy v1.34):
 #   ORDER   stop at the trigger, limit 0.10 ATR beyond it, good for the next 15-minute bar only.
 #   STOP    0.15 ATR beyond the pullback, never closer than 0.30 ATR.
-#   EXIT    half off at 2R, then the stop on the rest goes to the entry price; everything flat at 15:45 (12:45 early close).
+#   EXIT    half off at 2R, then, from the next 15-minute bar, the stop on the rest is the entry price; everything flat at 15:45 (12:45 early close).
 #   LIMITS  per stock: one position at a time, 3 fills a day, done at -2R. No trade if costs are over 15% of the risk.
 #           No short while SSR is on (down 10% from the prior close today, or yesterday).
 #   LIST    a stock can trade only from the time it was put on a list ("from"), and then stays on for the day.
 # Worst case is assumed: stop and target in the same bar = stop; the target never counts on the entry bar.
-# Costs taken off every trade: the strategy's assumed spread plus $0.005 a share each way.
+# Costs taken off every trade: the assumed spread or 6 cents, whichever is more, plus $0.005 a share each way.
 # Usage: python3 ipp_paper.py paper_input.json paper.json      (ipp_shortlist.py must be in the same folder)
 #        python3 ipp_paper.py --record trades.json record.json (Sheets values of the Trades tab, header first)
 # paper_input.json: {"date": "YYYY-MM-DD", "stocks": {"SYM": {"from": "HH:MM", "list": "...", "daily": <IBKR ONE_DAY reply>,
@@ -26,6 +31,7 @@ import ipp_shortlist as S
 HEAD = ['date', 'symbol', 'side', 'signal_bar', 'entry_time', 'entry', 'stop', 'target_2R', 'exit_time', 'exit_reason',
         'R_gross', 'R_net', 'cost_R', 'in_first_3', 'cautions', 'fill_data', 'list']
 MAX_FILLS, DAY_STOP_R = 3, -2.0
+MIN_SLIP = 0.06                                          # 3 cents a side, the strategy report's slippage
 
 
 def minutes(t):
@@ -49,22 +55,30 @@ def fill(sig, bars):
   return None
 
 
+def target_for(sig):
+  return round(sig['trig'] + sig['side'] * 2 * abs(sig['trig'] - sig['stop']), 2)
+
+
 def manage(sig, t_in, px, bars, flat_min):
   """Walks the bars from the entry bar. Returns (R before cost, exit time, reason)."""
   sd, stop, risk = sig['side'], sig['stop'], abs(sig['trig'] - sig['stop'])
-  target, half, r = px + sd * 2 * risk, False, 0.0
-  last = None
+  target, r, last, be_from = target_for(sig), 0.0, None, None      # be_from: when the stop moves to the entry
   for t, b in bars[bars.index >= t_in].iterrows():
+    half = be_from is not None
+    at_be = half and t >= be_from
+    left, cur = (0.5 if half else 1.0), (px if at_be else stop)
     if minutes(t) >= flat_min:
-      p = float(b['o'])
-      return r + (0.5 if half else 1.0) * sd * (p - px) / risk, t, 'half at 2R, rest flat' if half else 'flat at the close'
-    if (b['l'] <= stop) if sd > 0 else (b['h'] >= stop):
-      p = stop if t == t_in else (min(stop, b['o']) if sd > 0 else max(stop, b['o']))
-      return r + (0.5 if half else 1.0) * sd * (p - px) / risk, t, 'half at 2R, rest at breakeven' if half else 'stop'
+      return r + left * sd * (float(b['o']) - px) / risk, t, 'half at 2R, rest flat' if half else 'flat at the close'
+    if (b['l'] <= cur) if sd > 0 else (b['h'] >= cur):
+      p = cur if t == t_in else (min(cur, b['o']) if sd > 0 else max(cur, b['o']))
+      why = 'half at 2R, rest at breakeven' if at_be else 'half at 2R, rest stopped' if half else 'stop'
+      return r + left * sd * (p - px) / risk, t, why
     if not half and t != t_in and ((b['h'] >= target) if sd > 0 else (b['l'] <= target)):
-      half, r, stop = True, 1.0, px                      # half the position x 2R
+      r, be_from = 0.5 * sd * (target - px) / risk, t.floor('15min') + pd.Timedelta(minutes=15)
     last = (t, float(b['c']))
-  return r + (0.5 if half else 1.0) * sd * (last[1] - px) / risk, last[0], 'last bar in the data'
+  if last is None:
+    raise ValueError('no bars after the entry')
+  return r + (0.5 if be_from is not None else 1.0) * sd * (last[1] - px) / risk, last[0], 'last bar in the data'
 
 
 def trade_day(sym, x, day):
@@ -107,7 +121,7 @@ def trade_day(sym, x, day):
     if t_end < start:
       notes.append(f'{tag} order came before the stock was on the list')
       continue
-    if busy is not None and t_end < busy:
+    if busy is not None and t_end <= busy:
       continue                                           # still in a trade
     if fills >= MAX_FILLS or dayR <= DAY_STOP_R:
       notes.append(f'{tag} order skipped: done for the day in this stock')
@@ -116,9 +130,11 @@ def trade_day(sym, x, day):
       notes.append(f'{tag} sell order skipped: SSR')
       continue
     risk = abs(sg['trig'] - sg['stop'])
-    cost = (S.assumed_spread(sg['trig'], adv) + 2 * S.COMMISSION_PS) / risk
-    if cost * 100 > S.GATES['max_cost_pct']:
-      notes.append(f'{tag} order skipped: costs {cost * 100:.0f}% of the risk')
+    spread = S.assumed_spread(sg['trig'], adv)
+    gate = (spread + 2 * S.COMMISSION_PS) / risk         # the chart's cost safeguard
+    cost = (max(spread, MIN_SLIP) + 2 * S.COMMISSION_PS) / risk
+    if gate * 100 > S.GATES['max_cost_pct']:
+      notes.append(f'{tag} order skipped: costs {gate * 100:.0f}% of the risk')
       continue
     got = fill(sg, fine[(fine.index >= t_end) & (fine.index < t_end + pd.Timedelta(minutes=15))])
     if not got:
@@ -137,7 +153,7 @@ def trade_day(sym, x, day):
       caut.append('wide stop')
     out.append(dict(date=str(day), symbol=sym, side='BUY' if sg['side'] > 0 else 'SELL', signal_bar=tag,
                     entry_time=f'{t_in:%H:%M}', entry=round(px, 2), stop=sg['stop'],
-                    target_2R=round(px + sg['side'] * 2 * risk, 2), exit_time=f'{t_out:%H:%M}', exit_reason=why,
+                    target_2R=target_for(sg), exit_time=f'{t_out:%H:%M}', exit_reason=why,
                     R_gross=round(r, 2), R_net=round(net, 2), cost_R=round(cost, 2), cautions=', '.join(caut),
                     fill_data=src, list=x.get('list', '')))
   if len(today) < whole:
