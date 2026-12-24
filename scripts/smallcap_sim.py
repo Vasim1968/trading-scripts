@@ -1,4 +1,10 @@
-# smallcap_sim.py  v1.1  (24 Dec 2026)
+# smallcap_sim.py  v1.2  (24 Dec 2026)
+# v1.2: (1) SETUP A STOP FIX. The written rule is "stop = lowest low of the 5 bars before entry", but for an entry in the first
+#       five minutes the script only looked at bars since 9:30, and for an entry on the 9:30 bar it used that bar's own low,
+#       which nobody can know at entry (lookahead), and could stop the trade on the spot. It now uses the 5 one-minute bars
+#       before entry, pre-market bars included, as the rule says.
+#       (2) PROVEN now needs a day-clustered t of 3.0 (was 2.0). The verdict is re-read every week, and with repeated looks
+#       2.0 calls a no-edge setup PROVEN about 1 time in 10; 3.0 does so under 1 time in 100. No other rule changed.
 # v1.1, asked for by the owner: no trade size and no dollars. Results are in R only. Entries, stops, targets, costs in R and
 # the verdict rule are the same as v1.0, so earlier R results stay comparable.
 # Research Lab idea 9: small-cap momentum, Ross Cameron style, two fixed setups.
@@ -18,6 +24,7 @@ from zoneinfo import ZoneInfo
 NY = ZoneInfo("America/New_York")
 COST = 0.01
 MIN_RISK, MAX_RISK = 0.01, 0.10
+PROVEN_T = 3.0
 
 
 def load(path, day):
@@ -66,14 +73,13 @@ def result(rth, k, trig, stop_raw, setup):
             "r_net": round(r_net, 3)}
 
 
-def setup_a(rth, pmh):
+def setup_a(pre, rth, pmh):
     trig = round(pmh + 0.01, 4)
     for k, b in enumerate(rth):
         if b["t"] >= time(10, 30):
             break
         if b["h"] >= trig:
-            look = rth[max(0, k - 5):k]
-            stop_raw = min(x["l"] for x in look) if look else b["l"]
+            stop_raw = min(x["l"] for x in (pre + rth[:k])[-5:])
             return result(rth, k, trig, stop_raw, "A")
     return {"setup": "A", "exit_reason": "no trigger"}
 
@@ -147,7 +153,7 @@ def weekly(path):
                 tstat = float("nan")
             if avg <= 0:
                 v = "NOTHING THERE"
-            elif tstat == tstat and tstat >= 2.0:
+            elif tstat == tstat and tstat >= PROVEN_T:
                 v = "PROVEN"
             else:
                 v = "PROMISING"
@@ -179,7 +185,7 @@ def main():
             out["pm_vol_to_0852"] = int(sum(b["v"] for b in pre if b["t"] < time(8, 53)))
             out["pmh"] = max(b["h"] for b in pre)
             out["open"] = rth[0]["o"]
-            out["A"] = setup_a(rth, out["pmh"])
+            out["A"] = setup_a(pre, rth, out["pmh"])
             out["B"] = setup_b(rth)
     except Exception as e:                             # fail loudly
         out["error"] = "%s: %s" % (type(e).__name__, e)
