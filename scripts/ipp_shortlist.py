@@ -1,4 +1,8 @@
-# ipp_shortlist.py  v1.13 - Colab SCANNER v1.30 rules on IBKR bars.
+# ipp_shortlist.py  v1.14 - Colab SCANNER v1.30 rules on IBKR bars, with the v1.14 changes below.
+# v1.14 (23 Dec 2026): (1) SHARES FIT THE REAL ACCOUNT. The plan used a fixed account and a fixed $ risk. It now uses
+#        "account_usd" and "risk_pct" from input.json (read live by the task). Missing: a $10,000 example, said in "health".
+#        (2) VOLUME BAR 1.5x -> 1.2x. Replay on 15m bars, Jul 2024 - Dec 2026: 397 orders, +0.135R each, against 321 at
+#        +0.083R with 1.5x. On the older bars alone the two were level (+0.127R and +0.140R): promising, not proven.
 # v1.13 (23 Dec 2026): (1) VOLUME FIX. IBKR reports only about 25-65% of TODAY's volume in its bars and corrects it
 #        overnight, so today's volume read far too low against past days and hid stocks that were in play. Today's
 #        volume is now set from TradingView's "relative volume at time" ("tv" in stage1.json and input.json). A stock
@@ -17,7 +21,7 @@ import pandas as pd
 
 ET = 'America/New_York'
 
-MP = dict(ema=9, atr_len=14, rvol_len=10, gain_atr=1.5, min_day_rvol=1.5, trend_marg_atr=0.10, touch_atr=0.10,
+MP = dict(ema=9, atr_len=14, rvol_len=10, gain_atr=1.5, min_day_rvol=1.2, trend_marg_atr=0.10, touch_atr=0.10,
           stop_buf_atr=0.15, min_risk_atr=0.30, target_r=2.0, entry_slip_atr=0.10, spread_bps=5.0, spread_bps_mid=3.0,
           spread_bps_hi=1.5, develop_frac=2 / 3, near_atr=0.5)
 GATES = dict(min_price=10.0, min_adv_dollar=20e6, min_today_dollar=10e6, min_gain_pct=4.0, max_cost_pct=15.0,
@@ -26,7 +30,8 @@ WEIGHTS = dict(play=40, strength=25, cost=15, ready=20)
 CATALYST_WEIGHT = 15
 FILTERS = dict(day_trend=False, day_ma=50, max_stop_atr=0, max_runs=0)
 CAUTION = dict(stop_atr=1.5, runs=2)
-TF_MIN, RISK_USD, ACCOUNT_EQUITY, MAX_ADV_PCT = 15, 250.0, 25000.0, 0.5
+TF_MIN, MAX_ADV_PCT = 15, 0.5
+SIZE = dict(account=10000.0, risk=100.0, real=False)          # v1.14: set from input.json in stage2
 COMMISSION_PS, TYPICAL_RISK_ATR = 0.005, 0.6
 EARLY_CLOSE_DAYS = ('2024-07-03', '2024-11-29', '2024-12-24', '2025-07-03', '2025-11-28', '2025-12-24', '2026-11-27',
                     '2026-12-24', '2027-11-26', '2028-07-03', '2028-11-24')
@@ -325,7 +330,7 @@ def plan_for(st, spread, adv_shares, adv_dollar=None):
   if not (risk_ps > 0):
     return None
   cost_ps = (spread if spread == spread and spread > 0 else assumed_spread(trig, adv_dollar)) + 2 * COMMISSION_PS
-  qty = max(math.floor(min(RISK_USD / risk_ps, ACCOUNT_EQUITY / trig, (adv_shares or 1e12) * MAX_ADV_PCT / 100.0)), 0)
+  qty = max(math.floor(min(SIZE['risk'] / risk_ps, SIZE['account'] / trig, (adv_shares or 1e12) * MAX_ADV_PCT / 100.0)), 0)
   lapse = st['last_t'] + pd.Timedelta(minutes=2 * TF_MIN)
   return dict(trigger=trig, limit=sg['limit'], stop=stop, t1=round(trig + sd * MP['target_r'] * risk_ps, 2),
               shares=qty, risk_usd=round(qty * risk_ps), cost_pct=cost_ps / risk_ps * 100.0,
@@ -566,11 +571,22 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
               spread_src=spread_src, extreme_bar_pct=round(extreme, 1), plan=pl if state == 'READY' else None,
               context=ctx, quality_out=bool(qfail), caution=caut, vol_fix=round(vol_k, 2) if vol_k else None)
 
+def set_size(data):
+  acct, pct = num(data.get('account_usd')), num(data.get('risk_pct'))
+  if acct is None or acct <= 0:
+    return 'ACCOUNT SIZE NOT READ: shares are shown for a $10,000 example account at 1% risk'
+  pct = 1.0 if pct is None or not 0 < pct <= 5 else pct
+  SIZE.update(account=acct, risk=acct * pct / 100.0, real=True)
+  return ''
+
 def stage2(src, dst):
   data = json.load(open(src))
   now = pd.Timestamp(data['now_et'], tz=ET)
   pk = json.load(open(data['picks_file']))
   health = []
+  size_msg = set_size(data)
+  if size_msg:
+    health.append(size_msg)
   spy_move, sessions = float('nan'), []
   try:
     spy_d, spy_m = frame(data['spy']['daily']), closed_rth(frame(data['spy']['m15']), now)
