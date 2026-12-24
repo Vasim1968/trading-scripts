@@ -6,7 +6,7 @@ account numbers, sheet IDs or email addresses.
 
 | Script | Used by | Version | Copy check |
 |---|---|---|---|
-| scripts/ipp_shortlist.py | IPP Shortlist | v1.14 | debde7acb09a |
+| scripts/ipp_shortlist.py | IPP Shortlist | v1.15 | 187f75ccc4d5 |
 | scripts/inplay_sync.py | IPP Shortlist (v1.4), IN PLAY TODAY sync (v1.3) | v1.4 | 79a8fe5757a1 |
 | scripts/score_movers.py | Trading Desk (pre / post) | v1.7 | 300341ab6341 |
 | scripts/ipp_scorecard.py | Trading Desk (post / Sunday) | v1.4 | d36616af7763 |

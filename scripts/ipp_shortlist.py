@@ -1,4 +1,5 @@
-# ipp_shortlist.py  v1.14 - Colab SCANNER v1.30 rules on IBKR bars, with the v1.14 changes below.
+# ipp_shortlist.py  v1.15 - Colab SCANNER v1.32 rules on IBKR bars.
+# v1.15 (23 Dec 2026): under 1.5x volume a stock in play carries the caution "light volume", as the chart does.
 # v1.14 (23 Dec 2026): (1) SHARES FIT THE REAL ACCOUNT. The plan used a fixed account and a fixed $ risk. It now uses
 #        "account_usd" and "risk_pct" from input.json (read live by the task). Missing: a $10,000 example, said in "health".
 #        (2) VOLUME BAR 1.5x -> 1.2x. Replay on 15m bars, Oct 2024 - Dec 2026: 365 orders, +0.136R each, against 296 at
@@ -29,7 +30,7 @@ GATES = dict(min_price=10.0, min_adv_dollar=20e6, min_today_dollar=10e6, min_gai
 WEIGHTS = dict(play=40, strength=25, cost=15, ready=20)
 CATALYST_WEIGHT = 15
 FILTERS = dict(day_trend=False, day_ma=50, max_stop_atr=0, max_runs=0)
-CAUTION = dict(stop_atr=1.5, runs=2)
+CAUTION = dict(stop_atr=1.5, runs=2, light_vol=1.5)
 TF_MIN, MAX_ADV_PCT = 15, 0.5
 SIZE = dict(account=10000.0, risk=100.0, real=False)          # v1.14: set from input.json in stage2
 COMMISSION_PS, TYPICAL_RISK_ATR = 0.005, 0.6
@@ -493,6 +494,8 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   _end = st['last_t'] + pd.Timedelta(minutes=TF_MIN)               # v1.10: the last bar closes after 11:00 (strategy v1.31)
   if _end.hour * 60 + _end.minute > 660:
     caut.append('late pullback (after 11:00)')
+  if rv == rv and MP['min_day_rvol'] <= rv < CAUTION['light_vol']:
+    caut.append(f'light volume {rv:.1f}x')                        # v1.15
   if sd < 0 and ssr:
     fail.append('SSR: fell 10% from a prior close, so no short can hit the bid today')
   if state != 'DEVELOP' and not (rv == rv and rv >= MP['min_day_rvol']):
