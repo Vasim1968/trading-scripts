@@ -1,11 +1,12 @@
-# paper_digest.py  v1.0  (24 Dec 2026)
+# paper_digest.py  v1.1  (25 Dec 2026)
+# v1.1: digest.json also has "table", one row per test, best average first, for the Sunday scorecard. Email unchanged.
 # One email for every paper test. Reads the saved Google Sheets replies of the logs, scores them by the rule each test
 # fixed before it started, and writes the finished email. Fetches and sends nothing. Results in R only.
 # Usage: python3 paper_digest.py digest_input.json digest.json
 # digest_input.json: {"day": "YYYY-MM-DD", "ipp": "<file>", "orb": "<file>", "gap": "<file>", "small": "<file>",
 #                     "ipp_result": "<paper.json, optional>", "problems": ["..."]}
 # A log that cannot be read is named in the email, never skipped silently.
-# digest.json: {"subject", "html", "line", "problems"}
+# digest.json: {"subject", "html", "line", "problems", "table"}
 import html
 import json
 import sys
@@ -149,7 +150,9 @@ def main(src, dst):
            'placed. R is the result divided by the risk, after costs. Each verdict uses the rule that test fixed before it started.</p>')
   line = f"{len(today)} trades, {tot:+.2f}R"
   out = dict(subject=('DATA ISSUE - ' if prob else '') + f'PAPER TESTS {day} - {line}',
-             html='<div style="font-family:Arial,sans-serif;font-size:15px;color:#17202f;max-width:620px">' + ''.join(b) + '</div>', line=line, problems=prob)
+             html='<div style="font-family:Arial,sans-serif;font-size:15px;color:#17202f;max-width:620px">' + ''.join(b) + '</div>', line=line, problems=prob,
+             table=[dict(test=n, trades=s['n'], win_pct=round(s['win']) if s['n'] else None, avg_R=round(s['avg'], 2) if s['n'] else None,
+                         verdict=v) for n, _, _, s, v in res])
   json.dump(out, open(dst, 'w'))
   print(out['subject'])
   for name, _, _, s, v in res:

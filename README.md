@@ -1,22 +1,25 @@
 # trading-scripts
 
-Python helpers used by Vasim's Claude scheduled tasks. Each task downloads its script from a pinned commit,
-checks the copy-check code below, then runs it. The scripts fetch nothing themselves and hold no keys,
-account numbers, sheet IDs or email addresses.
+Python helpers for Vasim's Claude scheduled tasks. Each task downloads its script from a pinned commit, checks the
+copy-check code, then runs it. The scripts fetch nothing themselves and hold no keys, account numbers or email addresses.
 
 | Script | Used by | Version | Copy check |
 |---|---|---|---|
-| scripts/ipp_shortlist.py | IPP Shortlist | v1.15 | 187f75ccc4d5 |
-| scripts/inplay_sync.py | IPP Shortlist (v1.4, 79a8fe5757a1), IN PLAY TODAY sync (v1.5) | v1.5 | f76f755afa34 |
-| scripts/score_movers.py | Trading Desk (pre / post) | v1.7 | 300341ab6341 |
-| scripts/ipp_scorecard.py | Trading Desk (post / Sunday) | v1.4 | d36616af7763 |
-| scripts/market_regime.py | Trading Desk (post: market trend) | v1.0 | 1a93f8e4b703 |
-| scripts/top50_rows.py | TOP 50 Daily Watch | v1.0 | 2990e37d4cf9 |
-| scripts/top50_scan.py | TOP 50 Daily Watch | v1.1 | a676eeb8d35a |
-| scripts/smallcap_sim.py | Small-Cap Momentum Paper Test | v1.0 | 90424995abe7 |
-| scripts/position_guard.py | Position Guard | v1.0 | 68e13fc3bb40 |
+| scripts/ipp_shortlist.py | IPP Shortlist, IPP Auto Paper Trader | v1.16 | aa7480d3369a |
+| scripts/inplay_sync.py | IPP Shortlist, IN PLAY TODAY sync | v1.5 | f76f755afa34 |
+| scripts/pack_json.py | IPP Shortlist, Trading Desk | v1.0 | d860578de889 |
+| scripts/score_movers.py | Trading Desk (pre and post) | v1.7 | 300341ab6341 |
+| scripts/ipp_scorecard.py | Trading Desk (post and Sunday) | v1.5 | 6a035170b279 |
+| scripts/market_regime.py | Trading Desk (post, market trend) | v1.0 | 1a93f8e4b703 |
+| scripts/paper_digest.py | IPP Auto Paper Trader (daily email), Trading Desk (Sunday) | v1.1 | 519cec6f07f0 |
+| scripts/ipp_paper.py | IPP Auto Paper Trader | v1.1 | 989e78abe6d5 |
+| scripts/pack_bars.py | IPP Auto Paper Trader | v1.0 | c2e248b72431 |
+| scripts/smallcap_sim.py | Small-Cap Momentum Paper Test | v1.2 | d7ef229422b9 |
 
-Copy check = first 12 characters of sha256 of the file with leading and trailing whitespace stripped.
+Copy check = first 12 characters of the sha256 of the file with leading and trailing whitespace stripped.
 
-A change to a script is a new commit plus an update to the task prompts that point at it (new commit id and
-new copy check). Tasks never run from `main` directly, so a push alone changes nothing that is live.
+A change to a script is a new commit plus an update to the tasks that point at it (commit id and copy check). Tasks never
+run from `main`, so a push alone changes nothing live, and retired scripts stay available in the history.
+
+Retired 25 Dec 2026: top50_rows.py and top50_scan.py (both TOP 50 setups tested "nothing there"), position_guard.py
+(its early-exit rule did not raise the average when replayed over 351 real trades).
