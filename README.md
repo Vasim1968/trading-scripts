@@ -14,6 +14,7 @@ copy-check code, then runs it. The scripts fetch nothing themselves and hold no 
 | scripts/paper_digest.py | IPP Auto Paper Trader (daily email), Trading Desk (Sunday) | v1.1 | 519cec6f07f0 |
 | scripts/ipp_paper.py | IPP Auto Paper Trader | v1.1 | 989e78abe6d5 |
 | scripts/pack_bars.py | IPP Auto Paper Trader | v1.0 | c2e248b72431 |
+| scripts/swing_day.py | IPP Auto Paper Trader (swing and day setups) | v1.0 | 5150f066539d |
 | scripts/smallcap_sim.py | Small-Cap Momentum Paper Test | v1.2 | d7ef229422b9 |
 
 Copy check = first 12 characters of the sha256 of the file with leading and trailing whitespace stripped.
