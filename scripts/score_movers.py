@@ -1,4 +1,8 @@
-# score_movers.py  v1.7 - quality / move / data rules for the PRE and POST movers. Fetches nothing.
+# score_movers.py  v1.8 - quality / move / data rules for the PRE and POST movers. Fetches nothing.
+# v1.8 (29 Dec 2026), asked for by the owner: near misses are a CAUTION in the flags, not a removal, as in the shortlist
+#       since v1.13. (1) A profitable company that misses only the ROE, free-cash-flow or debt test stays in. (2) A spread
+#       of 1% to 3% stays in; over 3% is still out. Clean names are placed before names with a caution. Still out: losing
+#       money, under $2B, figures that cannot be read, an old print, or a feed that is not real-time.
 # v1.7: banks, insurers, brokers and asset managers (is_financial) skip the free-cash-flow test as well as the debt
 #       test: a bank's free cash flow is n/a or negative by the nature of the business (JPM n/a, GS negative).
 # v1.6: a company whose equity is negative (book value per share below zero, usually from buybacks) is no longer
@@ -9,7 +13,8 @@ import json
 import sys
 
 MIN_MOVE_PCT = 2.0
-MAX_SPREAD_PCT = 1.0
+WIDE_SPREAD_PCT = 1.0                   # above this a caution
+MAX_SPREAD_PCT = 3.0                    # above this it is out
 MAX_PRINT_AGE_MIN = 45
 MIN_MKT_CAP_B = 2.0
 MIN_ROE_PCT = 10.0
@@ -45,7 +50,8 @@ def num(x):
   return -v if neg else v
 
 def quality_check(c):
-  fails = []
+  # returns (reasons to leave it out, near misses that are only a caution)
+  fails, soft = [], []
   cap = num(c.get("mktcap_b"))
   if cap is None or cap < MIN_MKT_CAP_B:
     fails.append(f"market cap {cap}B < {MIN_MKT_CAP_B}B")
@@ -57,13 +63,13 @@ def quality_check(c):
     fails.append("operating margin n/a" if om is None else f"operating loss (operating margin {om}%)")
   fcf = num(c.get("fcf_ttm_b"))
   if not c.get("is_financial", False) and (fcf is None or fcf <= 0):
-    fails.append(f"free cash flow not positive ({fcf}B)")
+    (fails if fcf is None else soft).append("free cash flow unknown" if fcf is None else f"free cash flow negative ({fcf}B)")
   roe = num(c.get("roe_pct"))
   bvps = num(c.get("book_value_per_share"))
   if bvps is not None and bvps < 0:
     c["equity_note"] = "ROE n/a (negative equity): ROE test not applied"
   elif roe is None or roe < MIN_ROE_PCT:
-    fails.append(f"ROE {roe}% < {MIN_ROE_PCT}%")
+    (fails if roe is None else soft).append("ROE unknown" if roe is None else f"ROE {roe}%, under {MIN_ROE_PCT:.0f}%")
   if not c.get("is_financial", False):
     cov = num(c.get("interest_coverage"))
     de = num(c.get("debt_ebitda"))
@@ -71,11 +77,11 @@ def quality_check(c):
               (cov is not None and cov >= MIN_INT_COVERAGE) or \
               (de is not None and 0 <= de <= MAX_DEBT_EBITDA)
     if not debt_ok:
-      fails.append(f"debt load (coverage {cov}x, debt/EBITDA {de})")
-  return fails
+      soft.append(f"debt load (coverage {cov}x, debt/EBITDA {de})")
+  return fails, soft
 
 def data_check(c, live):
-  fails = []
+  fails, soft = [], []
   move = num(c.get("move_pct"))
   if move is None or abs(move) < MIN_MOVE_PCT:
     fails.append(f"move {move}% under {MIN_MOVE_PCT}%")
@@ -85,6 +91,8 @@ def data_check(c, live):
     c["spread_pct"] = round(spread, 2)
     if live and spread > MAX_SPREAD_PCT:
       fails.append(f"spread {spread:.2f}% too wide")
+    elif live and spread > WIDE_SPREAD_PCT:
+      soft.append(f"wide spread {spread:.2f}%: check it has tightened after the open")
   if live:
     age = num(c.get("print_age_min"))
     if age is None or age > MAX_PRINT_AGE_MIN:
@@ -98,7 +106,7 @@ def data_check(c, live):
     c["price_check"] = f"IBKR {status}"
     if live:
       fails.append(f"IBKR data is {status}, not real-time")
-  return fails
+  return fails, soft
 
 def flags(c):
   out = []
@@ -125,8 +133,9 @@ def main(src, dst):
   qualified, filtered, no_reason = [], [], []
   for c in data["candidates"]:
     try:
-      q = quality_check(c)
-      d = data_check(c, live)
+      q, q_soft = quality_check(c)
+      d, d_soft = data_check(c, live)
+      c["cautions"] = q_soft + d_soft
       if q or d:
         c["why_filtered"] = q + d
         filtered.append(c)
@@ -135,21 +144,22 @@ def main(src, dst):
       if not c.get("reason") or age is None or age > MAX_REASON_AGE_H:
         no_reason.append(c)
         continue
-      c["flags"] = flags(c)
+      c["flags"] = [f"CAUTION: {x}" for x in c["cautions"]] + flags(c)
       qualified.append(c)
     except ValueError as e:
       c["why_filtered"] = [f"data error: {e}"]
       filtered.append(c)
   up = sorted([c for c in qualified if num(c["move_pct"]) > 0],
-              key=lambda c: -num(c["move_pct"]))[:MAX_PER_SIDE]
+              key=lambda c: (bool(c["cautions"]), -num(c["move_pct"])))[:MAX_PER_SIDE]
   down = sorted([c for c in qualified if num(c["move_pct"]) < 0],
-                key=lambda c: num(c["move_pct"]))[:MAX_PER_SIDE]
+                key=lambda c: (bool(c["cautions"]), num(c["move_pct"])))[:MAX_PER_SIDE]
   out = {"mode": data.get("mode"), "session": data.get("session"),
          "up": up, "down": down, "filtered_out": filtered,
          "no_clear_reason": no_reason,
          "counts": {"candidates": len(data["candidates"]), "up": len(up),
                     "down": len(down), "filtered": len(filtered),
-                    "no_reason": len(no_reason)}}
+                    "no_reason": len(no_reason),
+                    "with_caution": sum(1 for c in up + down if c["cautions"])}}
   json.dump(out, open(dst, "w"), indent=2)
   print(json.dumps(out["counts"]))
   for side in ("up", "down"):
@@ -158,7 +168,7 @@ def main(src, dst):
   for c in filtered:
     print(f"OUT  {c['symbol']:6} {c['why_filtered']}")
   for c in no_reason:
-    print(f"NOREASON {c['symbol']}")
+    print(f"NOREASON {c['symbol']} {c['cautions']}")
 
 if __name__ == "__main__":
   if len(sys.argv) != 3:

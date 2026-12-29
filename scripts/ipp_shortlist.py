@@ -1,4 +1,7 @@
-# ipp_shortlist.py  v1.16 - Colab SCANNER v1.33 rules on IBKR bars.
+# ipp_shortlist.py  v1.17 - Colab SCANNER v1.34 rules on IBKR bars.
+# v1.17 (29 Dec 2026): data checks only, no rule changed. (1) A stock left out in stage 1 for too little money traded, while
+#        TradingView gave no volume for it, is named in "health": IBKR's part-volume may be the only reason it is out.
+#        (2) A stock whose newest bar is late (halted?) carries that caution on its own row and sorts below current rows.
 # v1.16 (24 Dec 2026), asked for by the owner: NO ACCOUNT SIZE ANYWHERE. The script finds the setup and gives the direction,
 #        entry, stop, target and the risk per share. No share count, no $ risk, and no stock is left out for "too few
 #        shares". "account_usd" and "risk_pct" in input.json are ignored. No price, trend, pullback or stop rule changed.
@@ -391,7 +394,9 @@ def stage1(src, dst):
   passed, out, failed = [], [], []
   for s, x in data['stocks'].items():
     try:
-      r = pre_check(frame(x.get('daily')), now, tv_num(data.get('tv'), s, 'volume'))
+      tv_vol = tv_num(data.get('tv'), s, 'volume')
+      r = pre_check(frame(x.get('daily')), now, tv_vol)
+      r['low_volume_unsure'] = tv_vol is None and 'traded today' in r['why']
     except Exception as e:
       r = dict(ok=False, passed=False, why=f'{type(e).__name__}: {e}')
     r.update(symbol=s, name=x.get('name', ''), contract_id=x.get('contract_id'))
@@ -505,6 +510,9 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   if not (cost_pct == cost_pct and cost_pct <= GATES['max_cost_pct']):
     fail.append(f"round trip {cost_pct:.0f}% of the {cost_basis} (limit {GATES['max_cost_pct']:.0f}%)")
   qfail, qsoft, qtxt = ([], [], 'not checked') if fail or quality is None else quality_check(quality.get(sym))
+  late = (now - st['last_t']).total_seconds() > 45 * 60 and now.hour * 60 + now.minute < close_m
+  if late:
+    caut.insert(0, f"no bar since {st['last_t'] + pd.Timedelta(minutes=TF_MIN):%H:%M}, halted or late data")
   if qsoft and not qfail:
     caut.insert(0, 'QUALITY: ' + '; '.join(qsoft))
   if qfail:
@@ -570,7 +578,7 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
               quality=qtxt, business=((quality or {}).get(sym) or {}).get('description', ''),
               pullbacks_today=st['pulls'], cost_pct=round(cost_pct, 1) if cost_pct == cost_pct else None,
               spread_src=spread_src, extreme_bar_pct=round(extreme, 1), plan=pl if state == 'READY' else None,
-              context=ctx, quality_out=bool(qfail), caution=caut, vol_fix=round(vol_k, 2) if vol_k else None)
+              context=ctx, quality_out=bool(qfail), caution=caut, late=late, vol_fix=round(vol_k, 2) if vol_k else None)
 
 def stage2(src, dst):
   data = json.load(open(src))
@@ -617,12 +625,16 @@ def stage2(src, dst):
     health.append('VOLUME NOT CORRECTED (no TradingView figure; IBKR shows only part of today\'s volume, so these can be '
                   'missed): ' + ', '.join(unfixed))
   live = [r for r in rows if r['ok'] and r['listed']]
-  live.sort(key=lambda r: (LISTED_ORDER.get(r['state'], 2), -r['score']))
+  live.sort(key=lambda r: (r['late'], LISTED_ORDER.get(r['state'], 2), -r['score']))
   out_rows = [r for r in rows if r['ok'] and not r['listed']]
   bad = [r for r in rows if not r['ok']]
   stale = [r['symbol'] for r in rows if r['ok'] and (now - pd.Timestamp(f"{now.date()} {r['bar']}", tz=ET)).total_seconds() > 45 * 60]
   if stale:
     health.append('newest closed 15m bar started over 45 minutes before this run (stale data?): ' + ', '.join(stale))
+  unsure = [r['symbol'] for r in pk.get('out', []) if r.get('low_volume_unsure')]
+  if unsure:
+    health.append('LEFT OUT ON IBKR PART-VOLUME (no TradingView figure, so the money traded today may be understated): '
+                  + ', '.join(unsure))
   for r in pk.get('failed', []):
     health.append(f'{r["symbol"]}: stage 1 failed - {r["why"]}')
   not_listed = ([dict(symbol=r['symbol'], name=r.get('name', ''), move=r['gain'], why=r['why'], stage=2) for r in out_rows] +

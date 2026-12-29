@@ -5,10 +5,11 @@ copy-check code, then runs it. The scripts fetch nothing themselves and hold no 
 
 | Script | Used by | Version | Copy check |
 |---|---|---|---|
-| scripts/ipp_shortlist.py | IPP Shortlist, IPP Auto Paper Trader | v1.16 | aa7480d3369a |
+| scripts/ipp_shortlist.py | IPP Shortlist | v1.17 | b8297a6824cc |
+| scripts/ipp_shortlist.py (commit 5c06bee) | IPP Auto Paper Trader | v1.16 | aa7480d3369a |
 | scripts/inplay_sync.py | IPP Shortlist, IN PLAY TODAY sync | v1.5 | f76f755afa34 |
 | scripts/pack_json.py | IPP Shortlist, Trading Desk | v1.0 | d860578de889 |
-| scripts/score_movers.py | Trading Desk (pre and post) | v1.7 | 300341ab6341 |
+| scripts/score_movers.py | Trading Desk (pre and post) | v1.8 | 5f376537ff9e |
 | scripts/ipp_scorecard.py | Trading Desk (post and Sunday) | v1.5 | 6a035170b279 |
 | scripts/market_regime.py | Trading Desk (post, market trend) | v1.0 | 1a93f8e4b703 |
 | scripts/paper_digest.py | IPP Auto Paper Trader (daily email), Trading Desk (Sunday) | v1.1 | 519cec6f07f0 |
