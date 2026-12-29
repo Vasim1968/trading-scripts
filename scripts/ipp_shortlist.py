@@ -1,4 +1,7 @@
-# ipp_shortlist.py  v1.18 - Colab SCANNER v1.35 rules on IBKR bars.
+# ipp_shortlist.py  v1.19 - Colab SCANNER v1.35 rules on IBKR bars.
+# v1.19 (29 Dec 2026), asked for by the owner: VOLUME BACKUP, the same sum as the Best Today app. A stock without a TradingView
+#   figure uses IBKR's live quote volume ("ibq": {"file", "at"}) for the money traded today, and that volume against normal
+#   ("vol_file", real daily volumes) for the volume test. Such a row says so. TradingView's figure always comes first.
 # v1.18 (29 Dec 2026): a label only, no rule changed. A DEVELOPING stock carries the caution "smaller move, 1.2x its daily range".
 #   Also: before a BUY or SELL exists the trading cost is an estimate, so it is a caution and never removes the stock. The
 #   estimate uses a 0.96 ATR stop (was 0.6), the median of 111 real signals. With an order, the 15% limit is unchanged.
@@ -166,6 +169,67 @@ def fix_today_volume(b, rvol):
   b = b.copy()
   b.loc[day == day[-1], 'v'] *= k
   return b, k
+
+def load_ibq(data, health=None):
+  # v1.19: the saved IBKR quote reply, keyed "<contract id>@SMART". Returns {contract id: shares traded today}, minute of day.
+  q = data.get('ibq')
+  if not q:
+    return {}, None
+  try:
+    raw = json.load(open(q['file']))
+    vol = {}
+    for k, x in raw.items():
+      v = num(((x or {}).get('volume') or {}).get('volume'))
+      if v and v > 0:
+        vol[k.split('@')[0]] = v
+    hh, mm = str(q['at']).split(':')
+    if not vol:
+      raise ValueError('no volume in the reply')
+    return vol, int(hh) * 60 + int(mm)
+  except Exception as e:
+    if health is not None:
+      health.append(f'VOLUME BACKUP: IBKR quote file not usable - {type(e).__name__}: {e}')
+    return {}, None
+
+def load_real_volume(data, health):
+  # v1.19: sheet rows [ticker, "2026-12-28=322906|..."]. Returns {ticker: {date: consolidated shares}}.
+  if not data.get('vol_file'):
+    return {}
+  try:
+    out = {}
+    for row in json.load(open(data['vol_file']))['values']:
+      if len(row) > 1 and row[0]:
+        pairs = [x.split('=') for x in str(row[1]).split('|') if x.count('=') == 1]
+        out[norm_sym(row[0])] = {d: float(v) for d, v in pairs if len(d) == 10 and v.replace('.', '', 1).isdigit() and float(v) > 0}
+    return out
+  except Exception as e:
+    health.append(f'VOLUME BACKUP: daily volume sheet not usable - {type(e).__name__}: {e}')
+    return {}
+
+def norm_sym(s):
+  return str(s).upper().strip().replace(' ', '.').replace('-', '.').replace('/', '.')
+
+def est_rvol(day, minute, real, snap, daily, m15):
+  # v1.19: volume against normal from IBKR's quote. IBKR's bars miss part of every day's trading, so the quote's full volume is
+  # first scaled to the bars: the median share, over the last 10 sessions, of the real daily volume that the bars carried.
+  if not snap or not real or minute is None:
+    return None
+  d = daily[daily.index.date < day]
+  sh = [v / real[str(t.date())] for t, v in zip(d.index, d['v']) if str(t.date()) in real][-10:]
+  if len(sh) < 6:
+    return None
+  c = float(np.median(sh))
+  if not 0.15 <= c <= 1.2:
+    return None
+  cum = []
+  for _, g in m15[m15.index.date < day].groupby(m15.index[m15.index.date < day].date):
+    mins = (g.index.hour * 60 + g.index.minute).values
+    if mins[0] == 570:
+      cum.append(float((g['v'].values * np.clip((minute - mins) / TF_MIN, 0, 1)).sum()))
+  cum = cum[-10:]
+  if len(cum) < 8 or np.mean(cum) <= 0:   # 5 sessions with a holiday week in them read up to 80% too high
+    return None
+  return snap * c / float(np.mean(cum))
 
 def _slot_hist_ratio(values, slot, look=10, min_n=3):
   out = np.full(len(values), np.nan)
@@ -394,10 +458,11 @@ def pre_check(daily, now, tv_volume=None):
 def stage1(src, dst):
   data = json.load(open(src))
   now = pd.Timestamp(data['now_et'], tz=ET)
-  passed, out, failed = [], [], []
+  passed, out, failed, notes = [], [], [], []
+  ibq, _ = load_ibq(data, notes)
   for s, x in data['stocks'].items():
     try:
-      tv_vol = tv_num(data.get('tv'), s, 'volume')
+      tv_vol = tv_num(data.get('tv'), s, 'volume') or ibq.get(str(x.get('contract_id')))
       r = pre_check(frame(x.get('daily')), now, tv_vol)
       r['low_volume_unsure'] = tv_vol is None and 'traded today' in r['why']
     except Exception as e:
@@ -410,13 +475,15 @@ def stage1(src, dst):
     r['why'] = (f'passed stage 1 ({r["move"]:+.1f}%, about {r["share"] * 100:.0f}% of the ±{r["need"]:.1f}% it needs) '
                 f'but not bar-checked this run (limit {MAX_DEEP}): open it on TradingView or run the Colab scanner')
   sc = data.get('screener', {})
-  res = dict(now_et=data['now_et'], screener=sc, picks=picks, overflow=overflow, out=out, failed=failed,
+  res = dict(now_et=data['now_et'], screener=sc, notes=notes, picks=picks, overflow=overflow, out=out, failed=failed,
              counts=dict(screened=len(data['stocks']), picks=len(picks), overflow=len(overflow), out=len(out),
                          failed=len(failed)))
   json.dump(res, open(dst, 'w'), indent=1, ensure_ascii=False)
   print(json.dumps(res['counts']), '| screener matched', sc, '| picks', ' '.join(r['symbol'] for r in picks))
+  for n in notes:
+    print('PROBLEM', n)
 
-def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv_rvol=None):
+def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv_rvol=None, estimated=False):
   ib = closed_rth(whole_sessions(m15), now)
   if len(ib) < 5:
     return dict(ok=False, why=f'no usable {TF_MIN}m bars')
@@ -504,6 +571,8 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
     caut.append('late pullback (after 11:00)')
   if rv == rv and MP['min_day_rvol'] <= rv < CAUTION['light_vol']:
     caut.append(f'light volume {rv:.1f}x')                        # v1.15
+  if estimated:
+    caut.append("volume worked out from IBKR's live quote")       # v1.19
   if state == 'DEVELOP' and datr_pct > 0:
     caut.append(f'smaller move, {abs(g) / datr_pct:.1f}x its daily range'      # v1.18
                 if MP['gain_atr'] * datr_pct >= GATES['min_gain_pct'] else 'smaller move, under the 4% minimum')
@@ -610,15 +679,20 @@ def stage2(src, dst):
   if quality is None:
     health.append('quality test NOT applied in this pass (no "quality" figures in input.json)')
   bars = data.get('bars', {})
-  rows = []
+  ibq, ibq_min = load_ibq(data, health)
+  real_vol = load_real_volume(data, health)
+  rows, est = [], []
   for p in pk['picks']:
     s = p['symbol']
     try:
       x = bars.get(s)
       if not x:
         raise ValueError('no bars supplied for this pick')
-      r = check(s, frame(x.get('daily')), frame(x.get('m15')), now, sessions, spy_move, x.get('quote'), quality,
-                tv_num(data.get('tv'), s, 'rvol'))
+      dly, m15, rvol = frame(x.get('daily')), frame(x.get('m15')), tv_num(data.get('tv'), s, 'rvol')
+      guess = None if rvol else est_rvol(now.date(), ibq_min, real_vol.get(norm_sym(s)), ibq.get(str(p.get('contract_id'))), dly, m15)
+      r = check(s, dly, m15, now, sessions, spy_move, x.get('quote'), quality, rvol or guess, bool(guess))
+      if guess and r['ok']:
+        est.append(s)
     except Exception as e:
       r = dict(ok=False, why=f'{type(e).__name__}: {e}')
     r['symbol'], r['name'], r['contract_id'] = s, p.get('name', ''), p.get('contract_id')
@@ -629,6 +703,8 @@ def stage2(src, dst):
     if not r['ok']:
       health.append(f'{s}: check failed - {r["why"]}')
     rows.append(r)
+  if est:
+    health.append('VOLUME WORKED OUT FROM IBKR (no TradingView figure; check it on the chart before acting): ' + ', '.join(est))
   unfixed = [r['symbol'] for r in rows if r['ok'] and not r.get('vol_fix')]
   if unfixed:
     health.append('VOLUME NOT CORRECTED (no TradingView figure; IBKR shows only part of today\'s volume, so these can be '
