@@ -1,4 +1,7 @@
-# ipp_shortlist.py  v1.17 - Colab SCANNER v1.34 rules on IBKR bars.
+# ipp_shortlist.py  v1.18 - Colab SCANNER v1.35 rules on IBKR bars.
+# v1.18 (29 Dec 2026): a label only, no rule changed. A DEVELOPING stock carries the caution "smaller move, 1.2x its daily range".
+#   Also: before a BUY or SELL exists the trading cost is an estimate, so it is a caution and never removes the stock. The
+#   estimate uses a 0.96 ATR stop (was 0.6), the median of 111 real signals. With an order, the 15% limit is unchanged.
 # v1.17 (29 Dec 2026): data checks only, no rule changed. (1) A stock left out in stage 1 for too little money traded, while
 #        TradingView gave no volume for it, is named in "health": IBKR's part-volume may be the only reason it is out.
 #        (2) A stock whose newest bar is late (halted?) carries that caution on its own row and sorts below current rows.
@@ -37,7 +40,7 @@ CATALYST_WEIGHT = 15
 FILTERS = dict(day_trend=False, day_ma=50, max_stop_atr=0, max_runs=0)
 CAUTION = dict(stop_atr=1.5, runs=2, light_vol=1.5)
 TF_MIN = 15
-COMMISSION_PS, TYPICAL_RISK_ATR = 0.005, 0.6
+COMMISSION_PS, TYPICAL_RISK_ATR = 0.005, 0.96
 EARLY_CLOSE_DAYS = ('2024-07-03', '2024-11-29', '2024-12-24', '2025-07-03', '2025-11-28', '2025-12-24', '2026-11-27',
                     '2026-12-24', '2027-11-26', '2028-07-03', '2028-11-24')
 EXTENDED_ATR = 1.5
@@ -501,6 +504,9 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
     caut.append('late pullback (after 11:00)')
   if rv == rv and MP['min_day_rvol'] <= rv < CAUTION['light_vol']:
     caut.append(f'light volume {rv:.1f}x')                        # v1.15
+  if state == 'DEVELOP' and datr_pct > 0:
+    caut.append(f'smaller move, {abs(g) / datr_pct:.1f}x its daily range'      # v1.18
+                if MP['gain_atr'] * datr_pct >= GATES['min_gain_pct'] else 'smaller move, under the 4% minimum')
   if sd < 0 and ssr:
     fail.append('SSR: fell 10% from a prior close, so no short can hit the bid today')
   if state != 'DEVELOP' and not (rv == rv and rv >= MP['min_day_rvol']):
@@ -508,7 +514,10 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   if not (GATES['min_atr_pct'] <= datr_pct <= GATES['max_atr_pct']):
     fail.append(f'daily ATR {datr_pct:.1f}% outside {GATES["min_atr_pct"]}-{GATES["max_atr_pct"]}%')
   if not (cost_pct == cost_pct and cost_pct <= GATES['max_cost_pct']):
-    fail.append(f"round trip {cost_pct:.0f}% of the {cost_basis} (limit {GATES['max_cost_pct']:.0f}%)")
+    if pl:
+      fail.append(f"round trip {cost_pct:.0f}% of the {cost_basis} (limit {GATES['max_cost_pct']:.0f}%)")
+    else:                                                                       # v1.18: an estimate never removes a stock
+      caut.append(f'trading cost about {cost_pct:.0f}% of the risk, over 15% blocks the order' if cost_pct == cost_pct else 'trading cost unknown')
   qfail, qsoft, qtxt = ([], [], 'not checked') if fail or quality is None else quality_check(quality.get(sym))
   late = (now - st['last_t']).total_seconds() > 45 * 60 and now.hour * 60 + now.minute < close_m
   if late:
