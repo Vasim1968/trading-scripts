@@ -1,4 +1,6 @@
-# ipp_shortlist.py  v1.19 - Colab SCANNER v1.35 rules on IBKR bars.
+# ipp_shortlist.py  v1.20 - Colab SCANNER v1.35 rules on IBKR bars.
+# v1.20 (30 Dec 2026), asked for by the owner: a READY row also says how much ROOM is usually left before 15:45, in dollars and in
+#   R, the same figures as the chart's strategy v1.37. It says how far, never which way. No rule, rank or listed stock changed.
 # v1.19 (29 Dec 2026), asked for by the owner: VOLUME BACKUP, the same sum as the Best Today app. A stock without a TradingView
 #   figure uses IBKR's live quote volume ("ibq": {"file", "at"}) for the money traded today, and that volume against normal
 #   ("vol_file", real daily volumes) for the volume test. Such a row says so. TradingView's figure always comes first.
@@ -393,6 +395,17 @@ def ipp_state(b, prev_close, adv_dollar, datr_pct, close_min=960, day_ok=(True, 
               line=max(ema[j], vw[j]) if side > 0 else min(ema[j], vw[j]),
               line_name=('EMA 9' if ema[j] >= vw[j] else 'VWAP') if side > 0 else ('EMA 9' if ema[j] <= vw[j] else 'VWAP'))
 
+# v1.20 ROOM: usual and good-day distance still to go after a fill, as a share of the daily ATR, by the time of the fill.
+# Learned on 2,330 filled labels, checked on 1,379 later ones: price passed the usual distance 49% of the time, the good day 19%.
+ROOM = ((660, 0.482, 0.923), (720, 0.367, 0.718), (840, 0.215, 0.499), (960, 0.124, 0.252))
+
+def room_left(fill_min, atr_usd, risk_ps, close_min=960):
+  if TF_MIN != 15 or close_min != 960 or not (atr_usd > 0) or not (risk_ps > 0):
+    return None
+  usual, good = next(((u, g) for m, u, g in ROOM if fill_min < m), ROOM[-1][1:])
+  return dict(usual=round(usual * atr_usd, 2), usual_r=round(usual * atr_usd / risk_ps, 1),
+              good=round(good * atr_usd, 2), good_r=round(good * atr_usd / risk_ps, 1))
+
 def plan_for(st, spread, adv_dollar=None):
   if st is None or st['state'] != 'READY' or not st.get('sig'):
     return None
@@ -406,6 +419,10 @@ def plan_for(st, spread, adv_dollar=None):
   return dict(trigger=trig, limit=sg['limit'], stop=stop, t1=round(trig + sd * MP['target_r'] * risk_ps, 2),
               risk_per_share=round(risk_ps, 2), cost_pct=cost_ps / risk_ps * 100.0,
               lapses=lapse.strftime('%H:%M'))
+
+def room_txt(room):
+  return '' if not room else (f" · room left today usually ${room['usual']:.2f} ({room['usual_r']:.1f}R), "
+                              f"${room['good']:.2f} ({room['good_r']:.1f}R) on a good day")
 
 def _band(x, lo, hi):
   if x is None or x != x:
@@ -532,6 +549,8 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   if state == 'READY' and now >= st['last_t'] + pd.Timedelta(minutes=2 * TF_MIN):
     state = 'EXPIRED'
   pl = plan_for(dict(st, state=state), spread, adv_dollar)
+  if pl:
+    pl['room'] = room_left(st['last_t'].hour * 60 + st['last_t'].minute + TF_MIN, datr_pct / 100 * prev_close, pl['risk_per_share'], close_m)
   cost_pct = pl['cost_pct'] if pl else ((spread + 2 * COMMISSION_PS) / (TYPICAL_RISK_ATR * st['atr']) * 100
                                         if st['atr'] > 0 else float('nan'))
   cost_basis = 'plan' if pl else 'typical stop'
@@ -603,7 +622,7 @@ def check(sym, daily, m15, now, sessions, spy_move, quote=None, quality=None, tv
   if state == 'READY':
     why = (f"pullback on the last closed bar: the strategy's {'buy' if sd > 0 else 'sell'} stop {pl['trigger']:.2f} "
            f"(limit {pl['limit']:.2f}), stop {pl['stop']:.2f}, half at {pl['t1']:.2f} (2R), risk "
-           f"${pl['risk_per_share']:.2f} a share · good for the next bar only: it lapses at {pl['lapses']}; the chart's alert is "
+           f"${pl['risk_per_share']:.2f} a share{room_txt(pl.get('room'))} · good for the next bar only: it lapses at {pl['lapses']}; the chart's alert is "
            f"the trigger") if pl else 'pullback on the last closed bar'
   elif state == 'EXPIRED':
     why = (f"{'pullback' if sd > 0 else 'bounce'} at the {st['last_t']:%H:%M} bar: its {'buy' if sd > 0 else 'sell'} "

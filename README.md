@@ -5,7 +5,7 @@ copy-check code, then runs it. The scripts fetch nothing themselves and hold no 
 
 | Script | Used by | Version | Copy check |
 |---|---|---|---|
-| scripts/ipp_shortlist.py | IPP Shortlist | v1.19 | 8cc18b23aad5 |
+| scripts/ipp_shortlist.py | IPP Shortlist | v1.20 | d130e637e84c |
 | scripts/ipp_shortlist.py (commit 5c06bee) | IPP Auto Paper Trader | v1.16 | aa7480d3369a |
 | scripts/inplay_sync.py | IPP Shortlist, IN PLAY TODAY sync | v1.5 | f76f755afa34 |
 | scripts/pack_json.py | IPP Shortlist, Trading Desk | v1.0 | d860578de889 |
